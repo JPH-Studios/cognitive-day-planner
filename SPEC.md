@@ -68,6 +68,9 @@ Each task contains:
 **Calendar sync preparation**:
 - A visible `Sync to Calendar` button simulates export.
 - Export creates structured local event objects from the timeline.
+- Sync displays a user-facing success state: `Sync successful` and the number of calendar events added.
+- The view previews exported event titles, start times, and end times.
+- Users can download current scheduled task events as a valid `.ics` calendar file.
 - No external integrations or authentication are added.
 
 ## Scheduling Rules

@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Circle,
   Clock3,
+  Download,
   StickyNote,
   Trash2,
   Undo2,
@@ -30,6 +31,7 @@ import {
   scheduleTasks,
   timelineForTasks,
   timeToMinutes,
+  type CalendarEvent,
   type CalendarExport,
   type EnergyMode,
   type PlannerBreakOverride,
@@ -126,6 +128,7 @@ export default function PlanWorkDay() {
   const autoSortEnabled = getAutoSortEnabled(state);
   const energyMode = getEnergyMode(state);
   const exportStatus = safeString(state?.exportStatus);
+  const lastCalendarExport = state?.lastCalendarExport;
   const deletedTasks = useMemo(
     () => sanitizeTasks(state?.deletedTasks),
     [state?.deletedTasks],
@@ -499,8 +502,18 @@ export default function PlanWorkDay() {
     setState((current) => ({
       ...current,
       lastCalendarExport: calendarExport,
-      exportStatus: `Prepared ${calendarExport.events.length} calendar events locally.`,
+      exportStatus: "Sync successful",
     }));
+  };
+
+  const downloadCalendarFile = () => {
+    const calendarExport = prepareCalendarExport(tasks, scheduleOptions);
+    const taskEvents = scheduledTaskEvents(calendarExport);
+    if (taskEvents.length === 0) {
+      return;
+    }
+
+    downloadIcsFile(buildIcsCalendar(calendarExport.generatedAt, taskEvents));
   };
 
   const allowOverlap = () => {
@@ -648,12 +661,14 @@ export default function PlanWorkDay() {
                   {parsedPreview.summary.duplicateCount} repeated tasks kept
                 </span>
               ) : null}
-              {exportStatus ? (
-                <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
-                  {exportStatus} Ready for future MCP automation.
-                </span>
-              ) : null}
             </div>
+
+            {exportStatus && lastCalendarExport ? (
+              <CalendarExportPreview
+                calendarExport={lastCalendarExport}
+                onDownload={downloadCalendarFile}
+              />
+            ) : null}
 
             {recommendations.length > 0 ? (
               <EnergyRecommendations recommendations={recommendations} />
@@ -811,6 +826,77 @@ function EnergyRecommendations({
           ) : null}
         </div>
       ))}
+    </div>
+  );
+}
+
+function CalendarExportPreview({
+  calendarExport,
+  onDownload,
+}: {
+  calendarExport: CalendarExport;
+  onDownload: () => void;
+}) {
+  const events = scheduledTaskEvents(calendarExport);
+
+  return (
+    <div
+      className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 shadow-sm dark:border-emerald-900/70 dark:bg-emerald-950/20"
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-start gap-3">
+        <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-300" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">
+            Sync successful
+          </p>
+          <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-300">
+            {events.length} {events.length === 1 ? "event" : "events"} added to your calendar
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onDownload}
+          disabled={events.length === 0}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-300 dark:text-emerald-950 dark:hover:bg-emerald-200"
+        >
+          <Download className="size-3.5" aria-hidden />
+          Download .ics
+        </button>
+      </div>
+
+      {events.length > 0 ? (
+        <div className="mt-3 overflow-hidden rounded-lg border border-emerald-200 bg-white/80 dark:border-emerald-900/70 dark:bg-zinc-950/70">
+          <div className="grid grid-cols-[minmax(0,1fr)_88px_88px] gap-2 border-b border-emerald-100 px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:border-emerald-900 dark:text-emerald-300">
+            <span>Title</span>
+            <span>Start</span>
+            <span>End</span>
+          </div>
+          <div className="divide-y divide-emerald-100 dark:divide-emerald-900/70">
+            {events.map((event) => (
+              <div
+                key={event.id}
+                className="grid grid-cols-[minmax(0,1fr)_88px_88px] gap-2 px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-zinc-950 dark:text-white">
+                    {event.title}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-500">
+                    {event.eventType === "break" ? "Break" : event.workType ?? "Task"}
+                  </p>
+                </div>
+                <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
+                  {formatEventTime(event, "start")}
+                </span>
+                <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
+                  {formatEventTime(event, "end")}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1904,4 +1990,148 @@ function formatCurrentDate(): string {
     month: "long",
     year: "numeric",
   }).format(new Date());
+}
+
+function formatEventTime(event: CalendarEvent, edge: "start" | "end"): string {
+  const dayLabel = event.day === "tomorrow" ? "Tmr" : "Today";
+  return `${dayLabel} ${edge === "start" ? event.startTime : event.endTime}`;
+}
+
+function scheduledTaskEvents(calendarExport: CalendarExport): CalendarEvent[] {
+  return calendarExport.events.filter(
+    (event) =>
+      event.eventType === "task" &&
+      parseCalendarTime(event.startTime) !== null &&
+      parseCalendarTime(event.endTime) !== null,
+  );
+}
+
+function downloadIcsFile(icsContent: string): void {
+  const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = "cognitive-day-plan.ics";
+  link.style.display = "none";
+  document.body.append(link);
+  link.click();
+  link.remove();
+
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function buildIcsCalendar(generatedAtValue: string, events: CalendarEvent[]): string {
+  const generatedAt = new Date(generatedAtValue);
+  const stamp = Number.isNaN(generatedAt.getTime()) ? new Date() : generatedAt;
+  const lines = foldIcsLines([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Cognitive Daily Planner//Calendar Export//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-CALNAME:Cognitive Planner Schedule",
+    ...events.flatMap((event) => icsEventLines(event, stamp)),
+    "END:VCALENDAR",
+  ]);
+
+  return `${lines.join("\r\n")}\r\n`;
+}
+
+function icsEventLines(event: CalendarEvent, generatedAt: Date): string[] {
+  const description = [
+    event.workType ? `${event.workType} task` : "Task",
+    event.priority ? `${event.priority} priority` : "",
+    `${event.durationMinutes} minutes`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return [
+    "BEGIN:VEVENT",
+    `UID:${safeIcsUid(`${event.id}-${generatedAt.toISOString()}`)}@cognitive-daily-planner`,
+    `DTSTAMP:${formatIcsUtcDateTime(generatedAt)}`,
+    `DTSTART:${formatIcsEventDateTime(generatedAt, event.day, event.startTime)}`,
+    `DTEND:${formatIcsEventDateTime(generatedAt, event.day, event.endTime)}`,
+    `SUMMARY:${escapeIcsText(event.title)}`,
+    `DESCRIPTION:${escapeIcsText(description)}`,
+    "END:VEVENT",
+  ];
+}
+
+function formatIcsEventDateTime(baseDate: Date, day: CalendarEvent["day"], time: string): string {
+  const parsed = parseCalendarTime(time);
+  const date = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate() + (day === "tomorrow" ? 1 : 0),
+    parsed?.hours ?? 0,
+    parsed?.minutes ?? 0,
+    0,
+  );
+
+  return formatIcsUtcDateTime(date);
+}
+
+function formatIcsUtcDateTime(date: Date): string {
+  return formatIcsDateTime(date, true);
+}
+
+function formatIcsDateTime(date: Date, utc: boolean): string {
+  const year = utc ? date.getUTCFullYear() : date.getFullYear();
+  const month = (utc ? date.getUTCMonth() : date.getMonth()) + 1;
+  const day = utc ? date.getUTCDate() : date.getDate();
+  const hours = utc ? date.getUTCHours() : date.getHours();
+  const minutes = utc ? date.getUTCMinutes() : date.getMinutes();
+  const seconds = utc ? date.getUTCSeconds() : date.getSeconds();
+
+  return `${year}${padIcsNumber(month)}${padIcsNumber(day)}T${padIcsNumber(hours)}${padIcsNumber(minutes)}${padIcsNumber(seconds)}${utc ? "Z" : ""}`;
+}
+
+function padIcsNumber(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function parseCalendarTime(time: string): { hours: number; minutes: number } | null {
+  const match = time.match(/^(\d{2}):(\d{2})$/);
+  if (!match?.[1] || !match[2]) {
+    return null;
+  }
+
+  const hours = Number.parseInt(match[1], 10);
+  const minutes = Number.parseInt(match[2], 10);
+  if (hours < 0 || minutes < 0 || minutes > 59) {
+    return null;
+  }
+
+  return { hours, minutes };
+}
+
+function foldIcsLines(lines: string[]): string[] {
+  return lines.flatMap((line) => {
+    if (line.length <= 75) {
+      return [line];
+    }
+
+    const folded = [line.slice(0, 75)];
+    let cursor = 75;
+    while (cursor < line.length) {
+      folded.push(` ${line.slice(cursor, cursor + 74)}`);
+      cursor += 74;
+    }
+
+    return folded;
+  });
+}
+
+function safeIcsUid(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, "-");
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
 }
